@@ -1,0 +1,81 @@
+openapi: 3.0.3
+info:
+  title: SmartAssist AI API Gateway
+  version: 1.0.0
+  description: API specifications for the SmartAssist AI Customer Service Platform Gateway.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Local development gateway server
+paths:
+  /inquiries:
+    post:
+      summary: Submit a customer support inquiry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - customerId
+                - message
+              properties:
+                customerId:
+                  type: string
+                  example: "cust_12345"
+                message:
+                  type: string
+                  example: "How do I reset my account password?"
+      responses:
+        '201':
+          description: Inquiry successfully received and queued.
+        '400':
+          description: Invalid request payload or validation error.
+
+  /ai/response:
+    post:
+      summary: Request AI-generated response from inference subsystem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - inquiryId
+                - message
+              properties:
+                inquiryId:
+                  type: string
+                  example: "inq_98765"
+                message:
+                  type: string
+                  example: "How do I reset my account password?"
+      responses:
+        '200':
+          description: AI response successfully generated.
+        '500':
+          description: Subsystem inference error.
+
+  /ai/feedback:
+    post:
+      summary: Submit user feedback or satisfaction rating
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - inquiryId
+                - rating
+              properties:
+                inquiryId:
+                  type: string
+                  example: "inq_98765"
+                rating:
+                  type: integer
+                  example: 5
+      responses:
+        '200':
+          description: Feedback recorded successfully.
