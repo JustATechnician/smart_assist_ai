@@ -19,6 +19,13 @@ describe('SmartAssist Gateway API', () => {
     expect(okRes.body).toHaveProperty('inquiry_id');
   });
 
+  test('POST /api/v1/ai/response validates required fields', async () => {
+    const res = await request(app)
+      .post('/api/v1/ai/response')
+      .send({ inquiry_id: 'inq_123' }); // missing prompt
+    expect(res.statusCode).toBe(400);
+  });
+
   test('POST /api/v1/ai/feedback validates rating', async () => {
     const res = await request(app)
       .post('/api/v1/ai/feedback')
