@@ -24,7 +24,7 @@ app.post('/api/v1/inquiries', (req, res) => {
   return res.status(201).json({ inquiry_id, status: 'received' });
 });
 
-// 2. Generate AI response (connects to Gabe's FastAPI subsystem)
+// 2. Generate AI response (matches Gabe's FastAPI /infer contract)
 app.post('/api/v1/ai/response', async (req, res) => {
   const { inquiry_id, prompt } = req.body;
   if (!inquiry_id || !prompt) {
@@ -32,18 +32,27 @@ app.post('/api/v1/ai/response', async (req, res) => {
   }
 
   try {
+    // Forward to Gabe's FastAPI service, mapping 'prompt' to Gabe's expected 'question' field
     const response = await fetch(`${AI_SUBSYSTEM_URL}/infer`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ inquiry_id, prompt })
+      body: JSON.stringify({ question: prompt })
     });
 
     if (!response.ok) {
       return res.status(503).json({ error: 'AI subsystem unavailable' });
     }
 
-    const data = await response.json();
-    return res.status(200).json(data);
+    const aiData = await response.json();
+    
+    // Return structured response matching Gabe's output fields
+    return res.status(200).json({
+      inquiry_id,
+      answer: aiData.answer,
+      confidence: aiData.confidence,
+      needs_human: aiData.needs_human,
+      source: aiData.source
+    });
   } catch (err) {
     return res.status(500).json({ error: 'Failed to reach AI subsystem' });
   }
