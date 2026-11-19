@@ -9,6 +9,22 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: smartassist
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d smartassist"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -34,10 +50,23 @@ jobs:
 
       - name: Install AI Subsystem Dependencies
         run: |
-          pip install --upgrade pip
+          python -m pip install --upgrade pip
           pip install -r requirements.txt
         working-directory: ./ai-subsystem
 
       - name: Run AI Subsystem Tests
         run: pytest
         working-directory: ./ai-subsystem
+
+      - name: Install PostgreSQL Client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Run Persistence Verification & Idempotency Check
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/smartassist
+        run: |
+          chmod +x persistence/scripts/*.sh
+          ./persistence/scripts/verify_persistence.sh
+          ./persistence/scripts/migrate.sh
