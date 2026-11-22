@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SmartAssist AI Customer Support</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="chat-container">
+    <header class="chat-header">
+      <h1>SmartAssist AI</h1>
+      <span id="status-badge" class="status online">Gateway Ready</span>
+    </header>
+
+    <section id="chat-window" class="chat-window" aria-live="polite">
+      <div class="message ai-message">
+        Hello! How can SmartAssist help you today?
+      </div>
+    </section>
+
+    <form id="inquiry-form" class="chat-input-area">
+      <input
+        type="text"
+        id="customer-id"
+        placeholder="Customer ID (e.g., cust-101)"
+        value="cust-101"
+        required
+      />
+      <input
+        type="text"
+        id="inquiry-input"
+        placeholder="Type your support question..."
+        autocomplete="off"
+        required
+      />
+      <button type="submit" id="send-btn">Send</button>
+    </form>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
