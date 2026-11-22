@@ -1,0 +1,11 @@
+{
+  "name": "smartassist-client",
+  "version": "0.1.0-alpha",
+  "description": "SmartAssist AI Customer Service Web Client",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "npx serve .",
+    "test": "node --test tests/client.test.js"
+  }
+}
