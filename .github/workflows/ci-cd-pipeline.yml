@@ -7,6 +7,23 @@ on:
     branches: [ main, develop ]
 
 jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      has_core_services: ${{ steps.flag.outputs.has_core_services }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Detect core-services package
+        id: flag
+        run: |
+          if [ -f core-services/package.json ]; then
+            echo "has_core_services=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_core_services=false" >> "$GITHUB_OUTPUT"
+          fi
+
   gateway:
     runs-on: ubuntu-latest
     steps:
@@ -134,7 +151,9 @@ jobs:
 
   core-services:
     # Stays skipped until the core-services owner pushes package.json.
-    if: ${{ hashFiles('core-services/package.json') != '' }}
+    # hashFiles is not valid on a job-level if; detect checks the file after checkout.
+    needs: detect
+    if: needs.detect.outputs.has_core_services == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -162,10 +181,10 @@ jobs:
           if-no-files-found: ignore
 
   contract:
-    needs: [gateway, client, ai, persistence, core-services]
+    needs: [detect, gateway, client, ai, persistence, core-services]
     if: >-
       always() &&
-      hashFiles('core-services/package.json') != '' &&
+      needs.detect.outputs.has_core_services == 'true' &&
       needs.gateway.result == 'success' &&
       needs.client.result == 'success' &&
       needs.ai.result == 'success' &&

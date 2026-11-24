@@ -95,6 +95,7 @@ GitHub Actions (`.github/workflows/ci-cd-pipeline.yml`) runs on every push and p
 
 | Job | When it runs | What it does |
 | :--- | :--- | :--- |
+| `detect` | Always | Checks out the repo and records whether `core-services/package.json` exists |
 | `gateway` | Always | `npm test -- --coverage` in `gateway/` and uploads `gateway-coverage` |
 | `client` | Always | `npm test` in `client/` and uploads `client-coverage` |
 | `ai` | Always | `pytest --cov=main` in `ai-subsystem/` (CI also installs `pytest-cov`) and uploads `ai-coverage` |
