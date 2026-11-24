@@ -5,7 +5,7 @@ names the rule that is still broken. The gateway on GATEWAY_URL is the only
 public API. PostgreSQL is reached with psql and DATABASE_URL.
 
 Requests send Authorization: Bearer <CONTRACT_BEARER_TOKEN> (default
-``test-token``) and a UUID X-Correlation-ID. Change CONTRACT_BEARER_TOKEN if
+``test-token``) and a UUID X-Correlation-ID. Change CONTRACT_BEARER_TOKEN if 
 the gateway issues a different development token.
 """
 

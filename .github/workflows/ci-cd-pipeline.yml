@@ -7,9 +7,98 @@ on:
     branches: [ main, develop ]
 
 jobs:
-  build-and-test:
+  gateway:
     runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Gateway Dependencies
+        run: npm install
+        working-directory: ./gateway
+
+      - name: Run Gateway Unit Tests
+        run: npm test -- --coverage
+        working-directory: ./gateway
+
+      - name: Upload Gateway Coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gateway-coverage
+          path: gateway/coverage
+          if-no-files-found: ignore
+
+  client:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run Client Unit Tests
+        run: npm test
+        working-directory: ./client
+
+      - name: Write Client Coverage
+        run: |
+          mkdir -p coverage
+          node --test --experimental-test-coverage \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=lcov --test-reporter-destination=coverage/lcov.info \
+            client.test.js
+        working-directory: ./client
+
+      - name: Upload Client Coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-coverage
+          path: client/coverage
+          if-no-files-found: ignore
+
+  ai:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: ai-subsystem/requirements.txt
+
+      - name: Install AI Subsystem Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest-cov
+        working-directory: ./ai-subsystem
+
+      - name: Run AI Subsystem Tests
+        run: pytest --cov=main --cov-report=term-missing --cov-report=xml:coverage.xml
+        working-directory: ./ai-subsystem
+
+      - name: Upload AI Coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-coverage
+          path: ai-subsystem/coverage.xml
+          if-no-files-found: ignore
+
+  persistence:
+    runs-on: ubuntu-latest
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -24,7 +113,29 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/smartassist
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
+      - name: Install PostgreSQL Client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Run Persistence Verification
+        run: |
+          chmod +x persistence/scripts/*.sh
+          ./persistence/scripts/verify_persistence.sh
+
+      - name: Re-run Migrations To Prove They Are Idempotent
+        run: ./persistence/scripts/migrate.sh
+
+  core-services:
+    # Stays skipped until the core-services owner pushes package.json.
+    if: ${{ hashFiles('core-services/package.json') != '' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -32,41 +143,135 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: "20"
 
-      - name: Install Gateway Dependencies
+      - name: Install Core Services Dependencies
         run: npm install
-        working-directory: ./gateway
+        working-directory: ./core-services
 
-      - name: Run Gateway Unit Tests
+      - name: Run Core Services Tests
         run: npm test
-        working-directory: ./gateway
+        working-directory: ./core-services
+
+      - name: Upload Core Services Coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-services-coverage
+          path: core-services/coverage
+          if-no-files-found: ignore
+
+  contract:
+    needs: [gateway, client, ai, persistence, core-services]
+    if: >-
+      always() &&
+      hashFiles('core-services/package.json') != '' &&
+      needs.gateway.result == 'success' &&
+      needs.client.result == 'success' &&
+      needs.ai.result == 'success' &&
+      needs.persistence.result == 'success' &&
+      (needs.core-services.result == 'success' || needs.core-services.result == 'failure')
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: smartassist
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d smartassist"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/smartassist
+      GATEWAY_URL: http://127.0.0.1:3000
+      AI_SUBSYSTEM_URL: http://127.0.0.1:8000
+      CORE_SERVICES_URL: http://127.0.0.1:4000
+      CONTRACT_BEARER_TOKEN: test-token
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
-          cache: 'pip'
-
-      - name: Install AI Subsystem Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-        working-directory: ./ai-subsystem
-
-      - name: Run AI Subsystem Tests
-        run: pytest
-        working-directory: ./ai-subsystem
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: ai-subsystem/requirements.txt
 
       - name: Install PostgreSQL Client
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
 
-      - name: Run Persistence Verification & Idempotency Check
-        env:
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432/smartassist
+      - name: Install Service Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r ai-subsystem/requirements.txt pytest
+          npm install --prefix gateway
+          npm install --prefix core-services
+
+      - name: Apply Database Migrations And Seed
         run: |
           chmod +x persistence/scripts/*.sh
-          ./persistence/scripts/verify_persistence.sh
           ./persistence/scripts/migrate.sh
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f persistence/seeds/seed_alpha_data.sql
+
+      - name: Run README Contract Tests
+        run: |
+          set -euo pipefail
+
+          node -e "const p=require('./core-services/package.json'); if(!p.scripts||!p.scripts.start){console.error('core-services/package.json must define scripts.start. npm start must listen on PORT (CI uses 4000) and read DATABASE_URL and AI_SUBSYSTEM_URL.'); process.exit(1);}"
+
+          pushd ai-subsystem
+          python -m uvicorn main:app --host 127.0.0.1 --port 8000 > /tmp/ai.log 2>&1 &
+          popd
+          pushd core-services
+          PORT=4000 npm start > /tmp/core.log 2>&1 &
+          popd
+          pushd gateway
+          PORT=3000 npm start > /tmp/gateway.log 2>&1 &
+          popd
+
+          dump_logs() {
+            echo "----- ai-subsystem -----"
+            cat /tmp/ai.log || true
+            echo "----- core-services -----"
+            cat /tmp/core.log || true
+            echo "----- gateway -----"
+            cat /tmp/gateway.log || true
+          }
+
+          if ! curl --retry 30 --retry-connrefused --retry-delay 1 -sf http://127.0.0.1:8000/health -o /dev/null; then
+            echo "AI subsystem did not become healthy on port 8000."
+            dump_logs
+            exit 1
+          fi
+          if ! curl --retry 30 --retry-connrefused --retry-delay 1 -s -o /dev/null http://127.0.0.1:4000/; then
+            echo "core-services did not listen on port 4000. npm start must honor PORT, DATABASE_URL, and AI_SUBSYSTEM_URL."
+            dump_logs
+            exit 1
+          fi
+          if ! curl --retry 30 --retry-connrefused --retry-delay 1 -sf http://127.0.0.1:3000/api/v1/health -o /dev/null; then
+            echo "Gateway did not become healthy on port 3000."
+            dump_logs
+            exit 1
+          fi
+
+          set +e
+          python -m pytest tests/contract -q
+          code=$?
+          set -e
+          if [ "$code" -ne 0 ]; then
+            dump_logs
+          fi
+          exit "$code"

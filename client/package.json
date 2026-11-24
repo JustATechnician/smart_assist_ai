@@ -6,6 +6,6 @@
   "private": true,
   "scripts": {
     "start": "npx serve .",
-    "test": "node --test tests/client.test.js"
+    "test": "node --test client.test.js"
   }
 }
