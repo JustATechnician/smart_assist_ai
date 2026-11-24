@@ -24,13 +24,13 @@ SmartAssist AI utilizes a **Modular Monolith + Isolated AI Engine** architecture
 /smart_assist_ai
 ├── .github/
 │   └── workflows/
-│       └── ci-cd-pipeline.yml       # Automated linting, unit tests, and Docker builds
+│       └── ci-cd-pipeline.yml       # Unit tests, coverage artifacts, persistence checks, and README contract tests
 ├── client/                          # React SPA (Customer Widget & Agent Dashboard)
 ├── gateway/                         # Node.js Express API Gateway & PII Middleware
 ├── core-services/                   # Chat Coordination, Escalation Queue & Legacy DB Adapter
 ├── ai-subsystem/                    # Python FastAPI & ONNX Runtime Inference Engine
 ├── persistence/                     # PostgreSQL schemas, migrations & pgvector HNSW indexes
-├── tests/                           # Cross-service integration & load test suites
+├── tests/                           # README contract suite (`tests/contract/`)
 ├── docker-compose.yml               # Local multi-container orchestration
 └── README.md                        # Project documentation
 ```
@@ -91,11 +91,31 @@ All endpoints enforce Bearer JWT authentication, `X-Correlation-ID` tracing, and
 
 ## 🧪 Testing & CI/CD Pipeline
 
-Our GitHub Actions pipeline (`.github/workflows/ci-cd-pipeline.yml`) automatically runs on every push and pull request to `main` and `develop`.
+GitHub Actions (`.github/workflows/ci-cd-pipeline.yml`) runs on every push and pull request to `main` and `develop`. Jobs are split so a failure in one service does not hide the others:
+
+| Job | When it runs | What it does |
+| :--- | :--- | :--- |
+| `gateway` | Always | `npm test -- --coverage` in `gateway/` and uploads `gateway-coverage` |
+| `client` | Always | `npm test` in `client/` and uploads `client-coverage` |
+| `ai` | Always | `pytest --cov=main` in `ai-subsystem/` (CI also installs `pytest-cov`) and uploads `ai-coverage` |
+| `persistence` | Always | `persistence/scripts/verify_persistence.sh`, then `migrate.sh` a second time to prove the migrations are idempotent |
+| `core-services` | Only if `core-services/package.json` exists | `npm test` in `core-services/` and uploads `core-services-coverage` |
+| `contract` | Only if `core-services/package.json` exists | Starts Postgres, the AI service, core-services on port `4000`, and the gateway on port `3000`, then runs `pytest tests/contract` |
+
+Until `core-services/package.json` is pushed, the `core-services` and `contract` jobs are skipped and the rest of the pipeline stays green. After it is pushed, `npm start` in `core-services/` must listen on `PORT` (CI uses `4000`) and read `DATABASE_URL` and `AI_SUBSYSTEM_URL`. Each contract failure names the README rule that is still broken (session id format, legacy CRM mapping, low-confidence escalation, idempotency, feedback, stored PII, or RFC 7807 errors). Contract requests use `Authorization: Bearer test-token` unless `CONTRACT_BEARER_TOKEN` is set.
+
+Coverage reports are uploaded as artifacts. CI does not currently run linting, Docker image builds, or a deploy job.
 
 ### Running Tests Manually
 
-**Node.js Gateway & Core Services:**
+**Client:**
+
+```bash
+cd client
+npm test
+```
+
+**Gateway:**
 
 ```bash
 cd gateway
@@ -103,12 +123,36 @@ npm install
 npm test
 ```
 
-**Python FastAPI & ONNX Pipeline:**
+**Core services** (after `package.json` is in `core-services/`):
+
+```bash
+cd core-services
+npm install
+npm test
+```
+
+**AI subsystem:**
 
 ```bash
 cd ai-subsystem
 pip install -r requirements.txt
 pytest
+```
+
+**Persistence:**
+
+```bash
+export DATABASE_URL="postgres://postgres:postgres@localhost:5432/smartassist"
+chmod +x persistence/scripts/*.sh
+./persistence/scripts/verify_persistence.sh
+./persistence/scripts/migrate.sh
+```
+
+**README contract** (gateway on port `3000`, core-services on port `4000`, AI on port `8000`, PostgreSQL reachable):
+
+```bash
+pip install pytest
+pytest tests/contract -q
 ```
 
 ## 🛡️ Branching Strategy & Code Review Policy
