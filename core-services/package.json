@@ -1,0 +1,12 @@
+{
+  "name": "smartassist-core-services",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Alpha prototype: Node.js chat orchestration and human escalation queue",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  }
+}
