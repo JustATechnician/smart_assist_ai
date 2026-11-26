@@ -7,23 +7,6 @@ on:
     branches: [ main, develop ]
 
 jobs:
-  detect:
-    runs-on: ubuntu-latest
-    outputs:
-      has_core_services: ${{ steps.flag.outputs.has_core_services }}
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Detect core-services package
-        id: flag
-        run: |
-          if [ -f core-services/package.json ]; then
-            echo "has_core_services=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_core_services=false" >> "$GITHUB_OUTPUT"
-          fi
-
   gateway:
     runs-on: ubuntu-latest
     steps:
@@ -150,10 +133,6 @@ jobs:
         run: ./persistence/scripts/migrate.sh
 
   core-services:
-    # Stays skipped until the core-services owner pushes package.json.
-    # hashFiles is not valid on a job-level if; detect checks the file after checkout.
-    needs: detect
-    if: needs.detect.outputs.has_core_services == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -181,15 +160,7 @@ jobs:
           if-no-files-found: ignore
 
   contract:
-    needs: [detect, gateway, client, ai, persistence, core-services]
-    if: >-
-      always() &&
-      needs.detect.outputs.has_core_services == 'true' &&
-      needs.gateway.result == 'success' &&
-      needs.client.result == 'success' &&
-      needs.ai.result == 'success' &&
-      needs.persistence.result == 'success' &&
-      (needs.core-services.result == 'success' || needs.core-services.result == 'failure')
+    needs: [gateway, client, ai, persistence, core-services]
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -209,6 +180,7 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/smartassist
       GATEWAY_URL: http://127.0.0.1:3000
       AI_SUBSYSTEM_URL: http://127.0.0.1:8000
+      AI_SERVICE_URL: http://127.0.0.1:8000
       CORE_SERVICES_URL: http://127.0.0.1:4000
       CONTRACT_BEARER_TOKEN: test-token
     steps:
@@ -249,13 +221,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          node -e "const p=require('./core-services/package.json'); if(!p.scripts||!p.scripts.start){console.error('core-services/package.json must define scripts.start. npm start must listen on PORT (CI uses 4000) and read DATABASE_URL and AI_SUBSYSTEM_URL.'); process.exit(1);}"
-
           pushd ai-subsystem
           python -m uvicorn main:app --host 127.0.0.1 --port 8000 > /tmp/ai.log 2>&1 &
           popd
           pushd core-services
-          PORT=4000 npm start > /tmp/core.log 2>&1 &
+          PORT=4000 HOST=127.0.0.1 npm start > /tmp/core.log 2>&1 &
           popd
           pushd gateway
           PORT=3000 npm start > /tmp/gateway.log 2>&1 &
@@ -275,8 +245,8 @@ jobs:
             dump_logs
             exit 1
           fi
-          if ! curl --retry 30 --retry-connrefused --retry-delay 1 -s -o /dev/null http://127.0.0.1:4000/; then
-            echo "core-services did not listen on port 4000. npm start must honor PORT, DATABASE_URL, and AI_SUBSYSTEM_URL."
+          if ! curl --retry 30 --retry-connrefused --retry-delay 1 -sf http://127.0.0.1:4000/health -o /dev/null; then
+            echo "core-services did not become healthy on port 4000."
             dump_logs
             exit 1
           fi

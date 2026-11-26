@@ -124,7 +124,7 @@ export function createCoreService({ infer, createId = randomUUID } = {}) {
  * Timeout and URL can be configured without changing application code.
  */
 export function createHttpInference({
-  url = process.env.AI_SERVICE_URL || 'http://127.0.0.1:8000',
+  url = process.env.AI_SERVICE_URL || process.env.AI_SUBSYSTEM_URL || 'http://127.0.0.1:8000',
   timeoutMs = 3000,
 } = {}) {
   return async (question) => {

@@ -8,6 +8,62 @@ app.use(express.json());
 
 const PORT = process.env.PORT || 3000;
 const AI_SUBSYSTEM_URL = process.env.AI_SUBSYSTEM_URL || 'http://localhost:8000';
+const CORE_SERVICES_URL = (process.env.CORE_SERVICES_URL || 'http://localhost:4000').replace(/\/$/, '');
+
+function redactPii(text) {
+  return String(text)
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email]')
+    .replace(/\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b/g, '[phone]');
+}
+
+function problem(res, status, title, detail) {
+  return res.status(status)
+    .type('application/problem+json')
+    .json({
+      type: 'about:blank',
+      title,
+      status,
+      detail,
+    });
+}
+
+function acceptBearer(req, res, next) {
+  const header = req.headers.authorization;
+  if (!header) return next();
+  const match = /^Bearer\s+(\S+)$/i.exec(header);
+  if (!match) return problem(res, 401, 'Unauthorized', 'Authorization must be a Bearer token');
+  if (!match[1]) {
+    return problem(res, 401, 'Unauthorized', 'Invalid bearer token');
+  }
+  return next();
+}
+
+app.use('/api/v1', acceptBearer);
+
+async function proxyCore(req, res, path, body) {
+  const headers = {
+    'Content-Type': 'application/json',
+  };
+  if (req.headers['x-correlation-id']) {
+    headers['X-Correlation-ID'] = req.headers['x-correlation-id'];
+  }
+  if (req.headers['x-idempotency-key']) {
+    headers['X-Idempotency-Key'] = req.headers['x-idempotency-key'];
+  }
+  let response;
+  try {
+    response = await fetch(`${CORE_SERVICES_URL}${path}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    return problem(res, 502, 'Bad Gateway', 'Failed to reach core-services');
+  }
+  const raw = await response.text();
+  const contentType = response.headers.get('content-type') || 'application/json';
+  return res.status(response.status).type(contentType).send(raw);
+}
 
 // Health check
 app.get('/api/v1/health', (req, res) => {
@@ -58,9 +114,44 @@ app.post('/api/v1/ai/response', async (req, res) => {
   }
 });
 
+// Public README routes — proxy to core-services (persistence + orchestration)
+app.post('/api/v1/chat/inquiry', async (req, res) => {
+  const customerId = req.body.customerId || req.body.customer_id;
+  const message = req.body.message;
+  if (!customerId || !message) {
+    return problem(res, 400, 'Bad Request', 'customerId and message are required');
+  }
+  return proxyCore(req, res, '/internal/chat/inquiry', {
+    customerId,
+    message: redactPii(message),
+    question: redactPii(message),
+  });
+});
+
+app.post('/api/v1/support/escalate', async (req, res) => {
+  const inquiryId = req.body.inquiryId || req.body.sessionId || req.body.inquiry_id;
+  const reason = req.body.reason;
+  if (!inquiryId || !reason) {
+    return problem(res, 400, 'Bad Request', 'inquiryId and reason are required');
+  }
+  return proxyCore(req, res, '/internal/support/escalate', { inquiryId, reason });
+});
+
 // 3. Submit response feedback
-app.post('/api/v1/ai/feedback', (req, res) => {
-  const { inquiry_id, rating } = req.body;
+app.post('/api/v1/ai/feedback', async (req, res) => {
+  const inquiryId = req.body.inquiryId || req.body.sessionId;
+  const rating = req.body.rating;
+  if (inquiryId) {
+    if (typeof rating !== 'number') {
+      return problem(res, 400, 'Bad Request', 'rating must be a number');
+    }
+    return proxyCore(req, res, '/internal/ai/feedback', {
+      inquiryId,
+      responseId: req.body.responseId || req.body.response_id,
+      rating,
+    });
+  }
+  const { inquiry_id } = req.body;
   if (!inquiry_id || typeof rating !== 'number') {
     return res.status(400).json({ error: 'inquiry_id and numeric rating are required' });
   }

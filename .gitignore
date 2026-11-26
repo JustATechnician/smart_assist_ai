@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.cursor/
+node_modules/
+coverage/
+.env
