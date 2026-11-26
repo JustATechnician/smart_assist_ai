@@ -2,6 +2,7 @@
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { createCoreService, createHttpInference, ValidationError } from './service.js';
+import { createPersistence, ProblemError } from './persistence.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -37,7 +38,10 @@ async function readJson(req) {
   return body;
 }
 
-export function createServer({ service = createCoreService({ infer: createHttpInference() }) } = {}) {
+export function createServer({
+  service = createCoreService({ infer: createHttpInference() }),
+  store = null,
+} = {}) {
   return http.createServer(async (req, res) => {
     // This server binds to loopback by default. NO external auth is provided.
     const url = new URL(req.url, 'http://localhost');
@@ -47,18 +51,50 @@ export function createServer({ service = createCoreService({ infer: createHttpIn
       return;
     }
     try {
-      if (req.method === 'GET' && url.pathname === '/health') {
+      if (req.method === 'GET' && (url.pathname === '/health' || url.pathname === '/')) {
         sendJson(res, 200, { status: 'ok', service: 'core-services' });
       } else if (req.method === 'POST' && url.pathname === '/internal/chat/inquiry') {
         const body = await readJson(req);
-        const output = await service.chatInquiry({ question: body.question, correlationId });
-        sendJson(res, 200, output);
+        if (store && (body.customerId || body.customer_id)) {
+          const output = await store.handleInquiry({
+            customerId: body.customerId || body.customer_id,
+            message: body.message || body.question,
+            question: body.question || body.message,
+            correlationId,
+          });
+          sendJson(res, 200, output);
+        } else {
+          const output = await service.chatInquiry({ question: body.question, correlationId });
+          sendJson(res, 200, output);
+        }
       } else if (req.method === 'POST' && url.pathname === '/internal/support/escalate') {
         const body = await readJson(req);
-        const output = service.manualEscalate({
-          reason: body.reason,
-          correlationId,
-          idempotencyKey: req.headers['x-idempotency-key'],
+        if (store && (body.inquiryId || body.sessionId || body.inquiry_id)) {
+          const output = await store.handleEscalate({
+            inquiryId: body.inquiryId || body.sessionId || body.inquiry_id,
+            reason: body.reason,
+            correlationId,
+            idempotencyKey: req.headers['x-idempotency-key'],
+          });
+          sendJson(res, 200, output);
+        } else {
+          const output = service.manualEscalate({
+            reason: body.reason,
+            correlationId,
+            idempotencyKey: req.headers['x-idempotency-key'],
+          });
+          sendJson(res, 200, output);
+        }
+      } else if (req.method === 'POST' && url.pathname === '/internal/ai/feedback') {
+        if (!store) {
+          problem(res, 503, 'Feedback persistence is not configured', correlationId);
+          return;
+        }
+        const body = await readJson(req);
+        const output = await store.handleFeedback({
+          inquiryId: body.inquiryId || body.sessionId || body.inquiry_id,
+          responseId: body.responseId || body.response_id,
+          rating: body.rating,
         });
         sendJson(res, 200, output);
       } else if (req.method === 'GET' && url.pathname === '/internal/support/queue') {
@@ -67,7 +103,8 @@ export function createServer({ service = createCoreService({ infer: createHttpIn
         problem(res, 404, 'Route not found', correlationId);
       }
     } catch (error) {
-      if (error instanceof ValidationError) problem(res, 422, error.message, correlationId);
+      if (error instanceof ProblemError) problem(res, error.status, error.message, correlationId);
+      else if (error instanceof ValidationError) problem(res, 422, error.message, correlationId);
       else problem(res, 500, 'Unexpected internal server error', correlationId);
     }
   });
@@ -76,7 +113,9 @@ export function createServer({ service = createCoreService({ infer: createHttpIn
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   const port = Number.parseInt(process.env.PORT || '3001', 10);
   const host = process.env.HOST || '127.0.0.1';
-  createServer().listen(port, host, () => {
+  const service = createCoreService({ infer: createHttpInference() });
+  const store = process.env.DATABASE_URL ? createPersistence({ service }) : null;
+  createServer({ service, store }).listen(port, host, () => {
     console.log(`SmartAssist core-services demo listening at http://${host}:${port}`);
   });
 }

@@ -95,15 +95,14 @@ GitHub Actions (`.github/workflows/ci-cd-pipeline.yml`) runs on every push and p
 
 | Job | When it runs | What it does |
 | :--- | :--- | :--- |
-| `detect` | Always | Checks out the repo and records whether `core-services/package.json` exists |
 | `gateway` | Always | `npm test -- --coverage` in `gateway/` and uploads `gateway-coverage` |
 | `client` | Always | `npm test` in `client/` and uploads `client-coverage` |
 | `ai` | Always | `pytest --cov=main` in `ai-subsystem/` (CI also installs `pytest-cov`) and uploads `ai-coverage` |
 | `persistence` | Always | `persistence/scripts/verify_persistence.sh`, then `migrate.sh` a second time to prove the migrations are idempotent |
-| `core-services` | Only if `core-services/package.json` exists | `npm test` in `core-services/` and uploads `core-services-coverage` |
-| `contract` | Only if `core-services/package.json` exists | Starts Postgres, the AI service, core-services on port `4000`, and the gateway on port `3000`, then runs `pytest tests/contract` |
+| `core-services` | Always | `npm test` in `core-services/` and uploads `core-services-coverage` |
+| `contract` | After the jobs above succeed | Starts Postgres, the AI service, core-services on port `4000`, and the gateway on port `3000`, then runs `pytest tests/contract` |
 
-Until `core-services/package.json` is pushed, the `core-services` and `contract` jobs are skipped and the rest of the pipeline stays green. After it is pushed, `npm start` in `core-services/` must listen on `PORT` (CI uses `4000`) and read `DATABASE_URL` and `AI_SUBSYSTEM_URL`. Each contract failure names the README rule that is still broken (session id format, legacy CRM mapping, low-confidence escalation, idempotency, feedback, stored PII, or RFC 7807 errors). Contract requests use `Authorization: Bearer test-token` unless `CONTRACT_BEARER_TOKEN` is set.
+`npm start` in `core-services/` listens on `PORT` (CI uses `4000`) and reads `DATABASE_URL` plus `AI_SUBSYSTEM_URL` or `AI_SERVICE_URL`. The gateway proxies `/api/v1/chat/inquiry`, `/api/v1/support/escalate`, and camelCase `/api/v1/ai/feedback` to core-services. Each contract failure names the README rule that is still broken (session id format, legacy CRM mapping, low-confidence escalation, idempotency, feedback, stored PII, or RFC 7807 errors). Contract requests use `Authorization: Bearer test-token` unless `CONTRACT_BEARER_TOKEN` is set.
 
 Coverage reports are uploaded as artifacts. CI does not currently run linting, Docker image builds, or a deploy job.
 
