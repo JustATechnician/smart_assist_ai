@@ -37,11 +37,33 @@ SmartAssist AI utilizes a **Modular Monolith + Isolated AI Engine** architecture
 
 ## 🚀 Getting Started (Local Development)
 
+There are no Dockerfiles or `.env.example` files yet, and `docker compose up --build` will not start the stack. You do **not** need Redis, ONNX, Docker Compose, or a React toolchain to run this locally. Start PostgreSQL (Docker is the supported path), apply migrations, then start three processes in separate terminals (the same layout CI uses).
+
 ### Prerequisites
 
-* **Node.js** `v20.x` or higher
-* **Python** `3.10` or higher
-* **Docker** & **Docker Compose** (for PostgreSQL + `pgvector` and Redis)
+* **Git**
+* **Node.js** `v20.x` or higher, which includes **npm**
+* **Python** `3.10` or higher, which includes **pip** (`python` or `python3`, whichever your install provides)
+* **Docker Desktop** running, with `docker` on your `PATH` (Git Bash on Windows often needs a new terminal after Docker starts)
+* **Bash** (Git Bash on Windows) for `migrate.sh`
+* **`curl`** for the smoke request (Git Bash includes it)
+* Ports **5432**, **8000**, **4000**, and **3000** free
+* Network access the first time you pull `pgvector/pgvector:pg16`, run `npm install`, and run `pip install`
+
+`./persistence/scripts/migrate.sh` calls **`psql` on the host**. If you do not have a local PostgreSQL client, skip that script and apply SQL **inside** the container (shown below). You do not need a separate `psql` install if you use `docker exec` for both migrations and seed.
+
+Confirm tools before continuing:
+
+```bash
+git --version
+node --version
+npm --version
+python --version || python3 --version
+docker version
+curl --version
+```
+
+If `docker: command not found`, install Docker Desktop, start it, and open a new terminal.
 
 ### 1. Clone the Repository
 
@@ -50,33 +72,89 @@ git clone https://github.com/JustATechnician/smart_assist_ai.git
 cd smart_assist_ai
 ```
 
-### 2. Environment Configuration
-
-Copy the example environment templates into each subsystem directory:
+### 2. Start PostgreSQL and load the schema
 
 ```bash
-cp gateway/.env.example gateway/.env
-cp ai-subsystem/.env.example ai-subsystem/.env
+docker run --name smartassist-postgres \
+  -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=smartassist \
+  -p 5432:5432 \
+  -d pgvector/pgvector:pg16
 ```
 
-### 3. Spin Up Persistence & Services via Docker Compose
+Wait until the container is accepting connections (`docker exec smartassist-postgres pg_isready -U postgres -d smartassist`). Then load migrations **in filename order**, then the seed.
+
+**If `psql` is on your `PATH`:**
 
 ```bash
-docker-compose up --build -d
+export DATABASE_URL="postgres://postgres:postgres@localhost:5432/smartassist"
+chmod +x persistence/scripts/*.sh
+./persistence/scripts/migrate.sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f persistence/seeds/seed_alpha_data.sql
 ```
 
-This will initialize:
-
-* **PostgreSQL + pgvector** on port `5432`
-* **Redis Cache** on port `6379`
-* **Node.js API Gateway & Core Services** on port `3000`
-* **Python FastAPI AI Subsystem** on port `8000`
-
-### 4. Seed Knowledge Base Vectors (Alpha Test Data)
+**If `psql` is not installed** (Docker-only):
 
 ```bash
-docker exec -it smartassist-ai-subsystem python scripts/seed_kb_vectors.py
+docker exec -i smartassist-postgres psql -U postgres -d smartassist < persistence/migrations/001_init_extensions_and_core.sql
+docker exec -i smartassist-postgres psql -U postgres -d smartassist < persistence/migrations/002_chat_and_escalations.sql
+docker exec -i smartassist-postgres psql -U postgres -d smartassist < persistence/migrations/003_knowledge_base_and_hnsw.sql
+docker exec -i smartassist-postgres psql -U postgres -d smartassist < persistence/seeds/seed_alpha_data.sql
 ```
+
+A seeded customer you can use in requests is `cust_88321a`.
+
+### 3. Start the three services
+
+Use `python3` in place of `python` if that is the command on your machine. `npm install` and `pip install` need network the first time.
+
+**Terminal 1 — AI subsystem** (port `8000`):
+
+```bash
+cd ai-subsystem
+python -m pip install -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+**Terminal 2 — Core services** (port `4000`):
+
+```bash
+cd core-services
+npm install
+export DATABASE_URL="postgres://postgres:postgres@localhost:5432/smartassist"
+export AI_SUBSYSTEM_URL="http://127.0.0.1:8000"
+export PORT=4000
+export HOST=127.0.0.1
+npm start
+```
+
+**Terminal 3 — Gateway** (port `3000`):
+
+```bash
+cd gateway
+npm install
+export CORE_SERVICES_URL="http://127.0.0.1:4000"
+export PORT=3000
+npm start
+```
+
+Check `http://127.0.0.1:8000/health`, `http://127.0.0.1:4000/health`, and `http://127.0.0.1:3000/api/v1/health`.
+
+### 4. Send a test inquiry
+
+The wired public route is `POST /api/v1/chat/inquiry`. Use `Authorization: Bearer test-token` and a UUID `X-Correlation-ID`.
+
+```bash
+curl -s -X POST http://127.0.0.1:3000/api/v1/chat/inquiry \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer test-token" \
+  -H "X-Correlation-ID: 11111111-1111-4111-8111-111111111111" \
+  -d '{"customerId":"cust_88321a","message":"How do I reset my password?"}'
+```
+
+A password-reset question should return a `sess_` session id and `needsHuman: false`. An unknown question should escalate.
+
+Optional: `cd client && npx serve .` serves the static chat page (downloads `serve` via npm the first time). That UI still calls `/api/v1/inquiries` and does not exercise this path until the client is updated.
 
 ## 🔌 Core API Endpoints (Alpha MVP)
 
